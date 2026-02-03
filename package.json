@@ -9,7 +9,14 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@solana/web3.js": "^1.98.4",
+    "@vultisig/sdk": "^0.4.0",
+    "buffer": "^6.0.3",
+    "cors": "^2.8.6",
+    "events": "^3.3.0",
+    "express": "^5.2.1",
     "next": "16.1.6",
+    "process": "^0.11.10",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   },
@@ -18,6 +25,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "copy-webpack-plugin": "^13.0.1",
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",
