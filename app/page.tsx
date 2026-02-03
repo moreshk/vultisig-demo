@@ -8,7 +8,8 @@ const SOLANA_RPC = "https://mainnet.helius-rpc.com/?api-key=1b7eba7f-f6ed-4bf8-a
 // SDK server endpoint (separate Node.js process for WASM compatibility)
 const SDK_SERVER = "http://localhost:3001";
 
-type Step = "create" | "verify" | "wallet";
+type Step = "create" | "verify" | "wallet" | "import";
+type Mode = "create" | "import";
 
 interface VaultState {
   sessionId: string;
@@ -40,6 +41,12 @@ export default function Home() {
   const [sendAmount, setSendAmount] = useState("0.001");
   const [txHash, setTxHash] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Mode and import state
+  const [mode, setMode] = useState<Mode>("create");
+  const [backupData, setBackupData] = useState("");
+  const [importPassword, setImportPassword] = useState("");
+  const [vaultBackup, setVaultBackup] = useState<string | null>(null);
 
   // Fetch SOL balance
   const fetchBalance = useCallback(async (address: string) => {
@@ -213,6 +220,121 @@ export default function Home() {
     }
   };
 
+  // Import existing vault
+  const importVault = async () => {
+    if (!backupData || !importPassword) {
+      setError("Please enter backup data and password");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setStatus("Importing vault...");
+
+    try {
+      const response = await fetch(`${SDK_SERVER}/vault`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "import",
+          backup: backupData.trim(),
+          password: importPassword,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to import vault");
+      }
+
+      setVault({
+        sessionId: data.sessionId,
+        vaultId: data.vaultId,
+        name: data.vaultName,
+        verified: true,
+        solanaAddress: data.solanaAddress,
+      });
+
+      // Fetch balance
+      await fetchBalance(data.solanaAddress);
+
+      setStatus("Vault imported successfully!");
+      setStep("wallet");
+    } catch (err: any) {
+      setError(err.message || "Failed to import vault");
+      setStatus("Error importing vault");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Export vault backup
+  const exportVault = async () => {
+    if (!vault) return;
+
+    setLoading(true);
+    setError(null);
+    setStatus("Exporting vault backup...");
+
+    try {
+      const response = await fetch(`${SDK_SERVER}/vault`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "export",
+          sessionId: vault.sessionId,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to export vault");
+      }
+
+      setVaultBackup(data.backup);
+      setStatus("Vault exported! Save your backup securely.");
+    } catch (err: any) {
+      setError(err.message || "Failed to export vault");
+      setStatus("Error exporting vault");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Copy backup to clipboard
+  const copyBackup = () => {
+    if (vaultBackup) {
+      navigator.clipboard.writeText(vaultBackup);
+      setStatus("Backup copied to clipboard!");
+    }
+  };
+
+  // Download backup as file
+  const downloadBackup = () => {
+    if (vaultBackup) {
+      const blob = new Blob([vaultBackup], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `vultisig-vault-backup-${vault?.name || "vault"}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setStatus("Backup downloaded!");
+    }
+  };
+
+  // Switch mode
+  const switchMode = (newMode: Mode) => {
+    setMode(newMode);
+    setStep(newMode === "create" ? "create" : "import");
+    setError(null);
+    setStatus(newMode === "create" ? "Ready to create wallet" : "Ready to import wallet");
+  };
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 flex items-center justify-center p-4">
       <div className="w-full max-w-md">
@@ -240,6 +362,32 @@ export default function Home() {
               {status}
             </span>
           </div>
+
+          {/* Mode Tabs - only show when not in wallet step */}
+          {step !== "wallet" && step !== "verify" && (
+            <div className="flex mb-6 bg-slate-900/50 rounded-lg p-1">
+              <button
+                onClick={() => switchMode("create")}
+                className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition ${
+                  mode === "create"
+                    ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Create New
+              </button>
+              <button
+                onClick={() => switchMode("import")}
+                className={`flex-1 py-2 px-4 rounded-md text-sm font-medium transition ${
+                  mode === "import"
+                    ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Import Existing
+              </button>
+            </div>
+          )}
 
           {/* Error */}
           {error && (
@@ -322,6 +470,43 @@ export default function Home() {
             </div>
           )}
 
+          {/* Import Vault Step */}
+          {step === "import" && (
+            <div className="space-y-4">
+              <p className="text-slate-400 text-sm text-center">
+                Paste your vault backup data to restore access
+              </p>
+              <div>
+                <label className="block text-slate-300 text-sm mb-2">Backup Data</label>
+                <textarea
+                  value={backupData}
+                  onChange={(e) => setBackupData(e.target.value)}
+                  placeholder="Paste your vault backup string here..."
+                  className="w-full bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition font-mono text-xs h-32 resize-none"
+                  disabled={loading}
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 text-sm mb-2">Vault Password</label>
+                <input
+                  type="password"
+                  value={importPassword}
+                  onChange={(e) => setImportPassword(e.target.value)}
+                  placeholder="Enter your vault password"
+                  className="w-full bg-slate-900/50 border border-slate-600 rounded-lg px-4 py-3 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition"
+                  disabled={loading}
+                />
+              </div>
+              <button
+                onClick={importVault}
+                disabled={loading || !backupData || !importPassword}
+                className="w-full bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 text-white font-medium py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loading ? "Importing..." : "Import Vault"}
+              </button>
+            </div>
+          )}
+
           {/* Step 3: Wallet */}
           {step === "wallet" && vault && (
             <div className="space-y-6">
@@ -367,6 +552,47 @@ export default function Home() {
                   View on Solscan ↗
                 </a>
               )}
+
+              {/* Backup Section */}
+              <div className="border-t border-slate-700 pt-6 space-y-4">
+                <h3 className="text-white font-medium">Backup Vault</h3>
+                <p className="text-slate-400 text-xs">
+                  Export your vault to restore access later. Keep this backup secure!
+                </p>
+
+                {!vaultBackup ? (
+                  <button
+                    onClick={exportVault}
+                    disabled={loading}
+                    className="w-full bg-slate-700 hover:bg-slate-600 text-white font-medium py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {loading ? "Exporting..." : "Export Vault Backup"}
+                  </button>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="bg-slate-900/50 rounded-lg p-3 max-h-24 overflow-y-auto">
+                      <code className="text-xs text-emerald-400 break-all">{vaultBackup.slice(0, 100)}...</code>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={copyBackup}
+                        className="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-sm py-2 rounded-lg transition"
+                      >
+                        Copy to Clipboard
+                      </button>
+                      <button
+                        onClick={downloadBackup}
+                        className="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-sm py-2 rounded-lg transition"
+                      >
+                        Download File
+                      </button>
+                    </div>
+                    <p className="text-amber-400 text-xs text-center">
+                      Store this backup securely. Anyone with this backup and your password can access your vault.
+                    </p>
+                  </div>
+                )}
+              </div>
 
               {/* Send Form */}
               <div className="border-t border-slate-700 pt-6 space-y-4">
